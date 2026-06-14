@@ -1,10 +1,8 @@
 # visualgo
 
-A command line for visualgo.
+Browse algorithm and data structure visualizations on [VisualAlgo](https://visualgo.net/) from the command line.
 
-`visualgo` is a single pure-Go binary. It speaks to visualgo over plain
-HTTPS, shapes the responses into clean records, and pipes into the rest of your
-tools. No API key, nothing to run alongside it.
+`visualgo` is a single pure-Go binary. No API key required.
 
 ## Install
 
@@ -12,8 +10,7 @@ tools. No API key, nothing to run alongside it.
 go install github.com/tamnd/visualgo-cli/cmd/visualgo@latest
 ```
 
-Or grab a prebuilt binary from the [releases](https://github.com/tamnd/visualgo-cli/releases), or run
-the container image:
+Or grab a prebuilt binary from the [releases](https://github.com/tamnd/visualgo-cli/releases), or run the container image:
 
 ```bash
 docker run --rm ghcr.io/tamnd/visualgo:latest --help
@@ -22,41 +19,38 @@ docker run --rm ghcr.io/tamnd/visualgo:latest --help
 ## Usage
 
 ```bash
-visualgo --help
-visualgo version
+# List all algorithm visualizations
+visualgo list
+
+# JSON output
+visualgo list -o json
+
+# Table output
+visualgo list -o table
+
+# Get URLs only (for browsing)
+visualgo list -o url
 ```
 
-This is a fresh scaffold. The command tree starts with `version`; build out the
-real commands in `cli/` on top of the `visualgo` library package.
+## Commands
 
-## Development
+| Command | Description |
+|---------|-------------|
+| `list` | List all algorithm/DS visualizations on VisualAlgo |
+| `version` | Show version information |
+
+## Global flags
 
 ```
-cmd/visualgo/   thin main, wires cli.Root into fang
-cli/                 the cobra command tree
-visualgo/                the library: HTTP client and data models
-docs/                tago documentation site
+-o, --output string    output format: table|json|jsonl|csv|tsv|url|raw (default "auto")
+-n, --limit int        limit number of records (0 = all)
+    --fields strings   comma-separated columns to include
+    --no-header        omit header row
+    --template string  Go text/template per record
+    --timeout duration per-request timeout (default 30s)
+    --delay duration   minimum spacing between requests
+    --retries int      retry attempts on 429/5xx (default 3)
 ```
-
-```bash
-make build      # ./bin/visualgo
-make test       # go test ./...
-make vet        # go vet ./...
-```
-
-## Releasing
-
-Push a version tag and GitHub Actions runs GoReleaser, which builds the
-archives, Linux packages, the multi-arch GHCR image, checksums, SBOMs, and a
-cosign signature:
-
-```bash
-git tag v0.1.0
-git push --tags
-```
-
-The Homebrew and Scoop steps self-disable until their tokens exist, so the first
-release works with no extra secrets.
 
 ## License
 

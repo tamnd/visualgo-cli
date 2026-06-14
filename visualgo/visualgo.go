@@ -1,10 +1,4 @@
-// Package visualgo is the library behind the visualgo command line:
-// the HTTP client, request shaping, and the typed data models for visualgo.
-//
-// The Client here is the spine every command shares. It sets a real
-// User-Agent, paces requests so a busy session stays polite, and retries the
-// transient failures (429 and 5xx) that any public site throws under load.
-// Build your endpoint calls and JSON decoding on top of it.
+// Package visualgo is the library behind the visualgo CLI.
 package visualgo
 
 import (
@@ -12,41 +6,91 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 )
 
-// DefaultUserAgent identifies the client to visualgo. A real, honest
-// User-Agent is both polite and the thing most likely to keep you unblocked.
-const DefaultUserAgent = "visualgo/dev (+https://github.com/tamnd/visualgo-cli)"
-
-// Client talks to visualgo over HTTP.
-type Client struct {
-	HTTP      *http.Client
+// Config holds all tunables for a Client.
+type Config struct {
+	BaseURL   string
+	Rate      time.Duration
+	Timeout   time.Duration
+	Retries   int
 	UserAgent string
-	// Rate is the minimum gap between requests. Zero means no pacing.
-	Rate    time.Duration
-	Retries int
-
-	last time.Time
 }
 
-// NewClient returns a Client with sensible defaults: a 30s timeout, a 200ms
-// minimum gap between requests, and five retries on transient errors.
-func NewClient() *Client {
-	return &Client{
-		HTTP:      &http.Client{Timeout: 30 * time.Second},
-		UserAgent: DefaultUserAgent,
-		Rate:      200 * time.Millisecond,
-		Retries:   5,
+// DefaultConfig returns production-ready defaults.
+func DefaultConfig() Config {
+	return Config{
+		BaseURL:   "https://visualgo.net",
+		Rate:      500 * time.Millisecond,
+		Timeout:   30 * time.Second,
+		Retries:   3,
+		UserAgent: "visualgo/dev (+https://github.com/tamnd/visualgo-cli)",
 	}
 }
 
-// Get fetches url and returns the response body. It paces and retries according
-// to the client's settings. The caller owns nothing extra; the body is read
-// fully and closed here.
-func (c *Client) Get(ctx context.Context, url string) ([]byte, error) {
+// Client talks to visualgo.net.
+type Client struct {
+	cfg  Config
+	http *http.Client
+	last time.Time
+}
+
+// NewClient builds a Client from cfg.
+func NewClient(cfg Config) *Client {
+	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}}
+}
+
+var (
+	vizItemRe = regexp.MustCompile(`(?s)<li id='([a-z0-9]+)' class="viz">(.*?)</li>`)
+	titleRe   = regexp.MustCompile(`class='indv-viz-title'[^>]*>([^<]+)<`)
+	filterRe  = regexp.MustCompile(`class='filter'>([^<]+)<`)
+)
+
+// List returns all algorithm visualizations from the VisualAlgo home page.
+func (c *Client) List(ctx context.Context) ([]*Algorithm, error) {
+	body, err := c.get(ctx, c.cfg.BaseURL+"/en")
+	if err != nil {
+		return nil, err
+	}
+	return parseAlgorithms(string(body), c.cfg.BaseURL), nil
+}
+
+func parseAlgorithms(html, baseURL string) []*Algorithm {
+	items := vizItemRe.FindAllStringSubmatch(html, -1)
+	out := make([]*Algorithm, 0, len(items))
+	for i, m := range items {
+		slug := m[1]
+		inner := m[2]
+
+		titleMatch := titleRe.FindStringSubmatch(inner)
+		if titleMatch == nil {
+			continue
+		}
+		title := strings.TrimSpace(titleMatch[1])
+
+		tagMatches := filterRe.FindAllStringSubmatch(inner, -1)
+		tags := make([]string, 0, len(tagMatches))
+		for _, tm := range tagMatches {
+			tags = append(tags, strings.TrimSpace(tm[1]))
+		}
+
+		out = append(out, &Algorithm{
+			Rank:  i + 1,
+			Slug:  slug,
+			Title: title,
+			Tags:  strings.Join(tags, ","),
+			URL:   fmt.Sprintf("%s/en/%s", baseURL, slug),
+		})
+	}
+	return out
+}
+
+func (c *Client) get(ctx context.Context, url string) ([]byte, error) {
 	var lastErr error
-	for attempt := 0; attempt <= c.Retries; attempt++ {
+	for attempt := 0; attempt <= c.cfg.Retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
@@ -66,15 +110,15 @@ func (c *Client) Get(ctx context.Context, url string) ([]byte, error) {
 	return nil, fmt.Errorf("get %s: %w", url, lastErr)
 }
 
-func (c *Client) do(ctx context.Context, url string) (body []byte, retry bool, err error) {
+func (c *Client) do(ctx context.Context, url string) ([]byte, bool, error) {
 	c.pace()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	req.Header.Set("User-Agent", c.UserAgent)
+	req.Header.Set("User-Agent", c.cfg.UserAgent)
 
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, true, err
 	}
@@ -94,12 +138,11 @@ func (c *Client) do(ctx context.Context, url string) (body []byte, retry bool, e
 	return b, false, nil
 }
 
-// pace blocks until at least Rate has passed since the previous request.
 func (c *Client) pace() {
-	if c.Rate <= 0 {
+	if c.cfg.Rate <= 0 {
 		return
 	}
-	if wait := c.Rate - time.Since(c.last); wait > 0 {
+	if wait := c.cfg.Rate - time.Since(c.last); wait > 0 {
 		time.Sleep(wait)
 	}
 	c.last = time.Now()
